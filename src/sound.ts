@@ -89,6 +89,27 @@ export class Sound {
     this.duck();
   }
 
+  bossWarning() {
+    this.tone(116, 58, 0.41, 0.20, 'triangle');
+    this.tone(174, 116, 0.31, 0.13, 'sine', 0.11);
+    this.duck();
+  }
+
+  bossOpen() {
+    this.tone(410, 620, 0.12, 0.085, 'triangle');
+  }
+
+  bossBlock() {
+    this.texture('bandpass', 1900, 970, 0.11, 0.079, 3.0, 0.001);
+    this.tone(220, 164, 0.084, 0.081, 'triangle');
+  }
+
+  bossClear() {
+    this.hit(4);
+    this.tone(124, 53, 0.33, 0.22, 'sine');
+    this.tone(880, 860, 0.31, 0.08, 'triangle', 0.13);
+  }
+
   miss() { this.tone(157, 85, 0.15, 0.08, 'sine'); }
   start() {
     this.tone(330, 330, 0.11, 0.061, 'triangle');

@@ -65,6 +65,13 @@
         <div class="round-status" id="round-status"></div>
         <button type="button" class="icon-button" id="pause" aria-label="Pause"><span data-icon="pause"></span></button>
       </header>
+      <section id="boss-hud" class="boss-hud" aria-label="Boss encounter" hidden>
+        <div class="boss-hud-top">
+          <strong>The Rind King</strong>
+          <div id="boss-health" class="boss-health" role="meter" aria-label="Rind King health"></div>
+        </div>
+        <p id="boss-instruction" role="status"></p>
+      </section>
       <p class="swipe-hint" id="swipe-hint"><span data-icon="swipe"></span> Swipe or drag to slice</p>
     </section>
     <dialog id="panel" class="panel" aria-labelledby="panel-title">

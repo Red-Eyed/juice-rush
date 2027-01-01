@@ -3,6 +3,7 @@ import '@fontsource/barlow-condensed/latin-800-italic.css';
 import '@fontsource/barlow-condensed/latin-900-italic.css';
 import './style.css';
 import type { Arena } from './arena';
+import type { BossPose } from './boss';
 import type { Point } from './collision';
 import { FrameBudget } from './frame-budget';
 import { Round } from './game';
@@ -24,6 +25,14 @@ const notice = byId('boot-notice');
 const soundButton = byId<HTMLButtonElement>('sound-toggle');
 const gameModes = byId('modes'), score = byId('score'), status = byId('round-status');
 const floatLayer = byId('float-layer'), flash = byId('hit-flash'), hint = byId('swipe-hint');
+const bossHud = byId('boss-hud'), bossHealth = byId('boss-health'), bossInstruction = byId('boss-instruction');
+const bossPrompts = {
+  arriving: 'Watch for the glowing core',
+  shielded: 'Shield up · dodge the thorns',
+  charging: 'Core opening…',
+  open: 'Slice the glowing core!',
+  spent: 'Good hit · wait for the next opening',
+} satisfies Record<BossPose['phase'], string>;
 const panel = byId<HTMLDialogElement>('panel'), content = byId('panel-content');
 const profile = loadProfile();
 const release = document.querySelector<HTMLMetaElement>('meta[name="juice-release"]')!.content;
@@ -42,6 +51,7 @@ let currentPanel: Panel;
 let frameId = 0, previousFrame = 0, accrued = 0;
 let stageWidth = 1, stageHeight = 1, worldWidth = 1;
 let lastScore = -1, lastStatus = '', startedBest = 0;
+let lastBossStatus: string | undefined;
 let pendingFeedback: number | undefined;
 let streakPopup: HTMLElement | undefined;
 let installEvent: InstallEvent | undefined;
@@ -147,6 +157,7 @@ async function startRound() {
     round = new Round(selected, seed, worldWidth);
     startedBest = profile.best[selected];
     lastStatus = '';
+    lastBossStatus = undefined;
     lastScore = -1;
     pendingFeedback = undefined;
     if (trace) { trace.frames.length = 0; trace.latencies.length = 0; }
@@ -220,10 +231,26 @@ function showPoints(event: Extract<GameEvent, { type: 'slice' | 'thorn' }>) {
     }
     streakPopup = message;
   }
-  message.style.left = `${Math.min(87, Math.max(13, (event.fruit.x / worldWidth + 0.5) * 100))}%`;
-  message.style.top = `${Math.min(88, Math.max(15, (1 - event.fruit.y / fieldHeight) * 100 - 5))}%`;
+  floatAt(message, event.fruit);
+}
+
+function floatAt(message: HTMLElement, point: Point) {
+  message.style.left = `${Math.min(87, Math.max(13, (point.x / worldWidth + 0.5) * 100))}%`;
+  message.style.top = `${Math.min(88, Math.max(15, (1 - point.y / fieldHeight) * 100 - 5))}%`;
   message.addEventListener('animationend', () => message.remove(), { once: true });
   floatLayer.append(message);
+}
+
+function bossCallout(text: string, detail: string) {
+  const callout = document.createElement('div');
+  callout.className = 'boss-callout';
+  const titleLine = document.createElement('strong');
+  titleLine.textContent = text;
+  const detailLine = document.createElement('span');
+  detailLine.textContent = detail;
+  callout.append(titleLine, detailLine);
+  callout.addEventListener('animationend', () => callout.remove(), { once: true });
+  floatLayer.append(callout);
 }
 
 function processEvents() {
@@ -247,7 +274,38 @@ function processEvents() {
       requestAnimationFrame(() => { if (!game.hidden) flash.classList.add('flash'); });
       if (event.type === 'thorn') showPoints(event);
     }
-    if (event.type === 'end') ended = true;
+    switch (event.type) {
+      case 'boss-arrival':
+        if (profile.settings.sound) sound.bossWarning();
+        bossCallout('The Rind King', 'Wait for the core to open');
+        break;
+      case 'boss-open':
+        if (profile.settings.sound) sound.bossOpen();
+        break;
+      case 'boss-block': {
+        if (profile.settings.sound) sound.bossBlock();
+        const message = document.createElement('span');
+        message.className = 'float-score boss-feedback';
+        message.textContent = event.boss.phase === 'spent' ? 'WAIT FOR OPENING' : 'SHIELDED';
+        floatAt(message, event.boss);
+        break;
+      }
+      case 'boss-hit':
+        if (profile.settings.sound) sound.hit(3);
+        if (profile.settings.haptics) navigator.vibrate?.(21);
+        break;
+      case 'boss-defeat':
+        if (profile.settings.sound) sound.bossClear();
+        if (profile.settings.haptics) navigator.vibrate?.([24, 30, 17]);
+        bossCallout('Rind King sliced', `+${event.points} points`);
+        break;
+      case 'boss-escape':
+        bossCallout('Rind King escaped', 'Fruit waves resume');
+        break;
+      case 'end':
+        ended = true;
+        break;
+    }
   }
   round.events.length = 0;
   if (round.score > profile.best[round.mode]) {
@@ -273,7 +331,24 @@ function updateHud() {
     status.setAttribute('aria-label', round.mode === 'survival' ? `${text} lives left` :
       round.mode === 'arcade' ? `${text} seconds left` : 'Free play');
   }
+  updateBossHud(round.boss);
   if (round.elapsed > 7) hint.hidden = true;
+}
+
+function updateBossHud(boss: BossPose | undefined) {
+  const key = boss ? `${boss.phase}:${boss.health}/${boss.maxHealth}` : 'none';
+  if (key === lastBossStatus) return;
+  lastBossStatus = key;
+  bossHud.hidden = !boss;
+  game.classList.toggle('boss-active', Boolean(boss));
+  if (!boss) return;
+  bossHud.dataset.phase = boss.phase;
+  bossInstruction.textContent = bossPrompts[boss.phase];
+  bossHealth.setAttribute('aria-valuemin', '0');
+  bossHealth.setAttribute('aria-valuemax', String(boss.maxHealth));
+  bossHealth.setAttribute('aria-valuenow', String(boss.health));
+  bossHealth.innerHTML = Array.from({ length: boss.maxHealth }, (_, i) =>
+    `<span class="${i < boss.health ? 'charged' : ''}" aria-hidden="true"></span>`).join('');
 }
 
 function title(text: string) {
@@ -301,7 +376,8 @@ function showPanel(kind: Panel) {
   if (kind === 'help') content.innerHTML = title('How to play') +
     `<p class="instruction">${icon('swipe')}<span><strong>Slice fruit.</strong> Drag your finger or mouse across airborne fruit. Each fruit earns 10 points.</span></p>
     <p class="instruction">${icon('bolt')}<span><strong>Chain combos.</strong> Slice several fruit in one quick swipe to earn bonus points.</span></p>
-    <p class="instruction">${icon('flame')}<span><strong>Watch for thorns.</strong> The spiky purple fruit costs a life in Survival or 25 points in Arcade. Zen has no thorns.</span></p>` + actions('close');
+    <p class="instruction">${icon('flame')}<span><strong>Watch for thorns.</strong> The spiky purple fruit costs a life in Survival or 25 points in Arcade. Zen has no thorns.</span></p>
+    <p class="instruction">${icon('bolt')}<span><strong>Battle the Rind King.</strong> In Arcade and Survival, dodge the boss’s thorns and swipe through its glowing core when the shield opens.</span></p>` + actions('close');
   if (kind === 'about') {
     const updated = document.querySelector<HTMLMetaElement>('meta[name="juice-updated"]')!.content;
     content.innerHTML = title('About Juice Rush') + '<p>A 3D fruit-slicing arcade game with three modes and offline play.</p>' +
@@ -321,7 +397,8 @@ function showPanel(kind: Panel) {
     content.innerHTML = title(message) + `<div class="result-score">${round.score}</div>
       ${round.score > startedBest ? '<p class="record">New personal best</p>' : ''}
       <div class="result-grid"><div>SLICED<strong>${round.sliced}</strong></div><div>BEST COMBO<strong>${round.bestCombo}×</strong></div>
-      <div>PERSONAL BEST<strong>${profile.best[round.mode]}</strong></div></div>` + actions('restart', 'home', 'Play again');
+      <div>PERSONAL BEST<strong>${profile.best[round.mode]}</strong></div>
+      ${round.mode === 'zen' ? '' : `<div>BOSSES BEATEN<strong>${round.bossesBeaten}</strong></div>`}</div>` + actions('restart', 'home', 'Play again');
   }
   if (!panel.open) panel.showModal();
   content.querySelector<HTMLButtonElement>('.primary')?.focus();
@@ -426,14 +503,22 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 if (trace) Object.assign(window, {
-  juiceRushDiagnostics: () => ({
-    musicPlaying: sound.musicPlaying, renderScale: budget.scale, backend: arena?.backend, score: round?.score, elapsed: round?.elapsed, fragments: arena?.fragmentCount,
-    frames: [...trace.frames], latencies: [...trace.latencies],
-    fruits: round?.fruits.map((fruit) => ({
-      id: fruit.id, kind: fruit.kind, x: (fruit.x / worldWidth + 0.5) * stageWidth,
-      y: (1 - fruit.y / fieldHeight) * stageHeight,
-    })) ?? [],
-  }),
+  juiceRushDiagnostics: () => {
+    const boss = round?.boss;
+    return {
+      musicPlaying: sound.musicPlaying, renderScale: budget.scale, backend: arena?.backend, score: round?.score,
+      elapsed: round?.elapsed, fragments: arena?.fragmentCount, bossesBeaten: round?.bossesBeaten,
+      frames: [...trace.frames], latencies: [...trace.latencies],
+      boss: boss ? {
+        ...boss, x: (boss.x / worldWidth + 0.5) * stageWidth,
+        y: (1 - boss.y / fieldHeight) * stageHeight, radius: boss.radius / worldWidth * stageWidth,
+      } : undefined,
+      fruits: round?.fruits.map((fruit) => ({
+        id: fruit.id, kind: fruit.kind, x: (fruit.x / worldWidth + 0.5) * stageWidth,
+        y: (1 - fruit.y / fieldHeight) * stageHeight,
+      })) ?? [],
+    };
+  },
 });
 
 paintIcons();

@@ -3,7 +3,9 @@ import {
   MeshStandardMaterial, OrthographicCamera, Scene,
   Vector3, WebGPUCoordinateSystem, WebGPURenderer,
 } from 'three/webgpu';
-import type { BufferGeometry, Material } from 'three';
+import type { BufferGeometry, Material, Quaternion } from 'three';
+import { RindKingView } from './boss-art';
+import type { Point } from './collision';
 import type { GameEvent, Round } from './game';
 import { fruitAssets } from './fruit-art';
 import { ArenaMotes, JuiceParticles } from './particles';
@@ -11,6 +13,10 @@ import { fieldHeight, fruitKinds, fruitShape, gravity } from './rules';
 import type { Kind } from './rules';
 import { FruitShadows } from './shadows';
 import { sliceHull } from './slice';
+
+type CutMotion = {
+  vx: number; vy: number; spin: [number, number, number]; radius: number; scale: number;
+};
 
 type Fragment = {
   mesh: Mesh<BufferGeometry, MeshStandardMaterial[]>;
@@ -32,6 +38,7 @@ export class Arena {
   private readonly hazardMark = new BoxGeometry(0.48, 0.07, 0.05);
   private readonly hazardInk = new MeshStandardMaterial({ color: 0xff92eb, emissive: 0xff42cc, emissiveIntensity: 0.64 });
   private readonly shadows = new FruitShadows();
+  private readonly king: RindKingView;
   private pixelRatio = 1;
   private width = 12;
   private lastWidth = 0;
@@ -69,6 +76,8 @@ export class Arena {
     fill.position.set(4, 1, 6);
     this.scene.add(key, key.target, rim, rim.target, fill, this.shadows.mesh, this.particles.mesh, this.motes.mesh);
     for (const kind of [...fruitKinds, 'thorn'] as const) this.assets.set(kind, fruitAssets(kind));
+    this.king = new RindKingView(this.assets.get('orange')!);
+    this.scene.add(this.king.root);
   }
 
   private async warmUp() {
@@ -87,6 +96,8 @@ export class Arena {
       half.position.set(1, 5, 0);
       proxies.add(half);
     }
+    this.king.root.visible = true;
+    this.king.root.position.y = 7.4;
     this.shadows.add(0, 4, 0, 0.6, 0.48);
     this.shadows.finish();
     this.particles.burst(0, 4, 0, 0, 0, 0xff8b35, 1);
@@ -94,6 +105,7 @@ export class Arena {
       await this.renderer.compileAsync(this.scene, this.camera);
     } finally {
       proxies.removeFromParent();
+      this.king.update(undefined);
       for (const cap of caps) cap.dispose();
       this.shadows.begin();
       this.shadows.finish();
@@ -128,36 +140,63 @@ export class Arena {
       fragment.mesh.geometry.dispose();
     }
     this.fragments.length = 0;
+    this.king.update(undefined);
     this.particles.reset();
   }
 
   event(event: GameEvent, effects: boolean) {
+    if (event.type === 'boss-hit' || event.type === 'boss-block' || event.type === 'boss-defeat') {
+      const { boss } = event;
+      if (effects) {
+        const blocked = event.type === 'boss-block';
+        const defeated = event.type === 'boss-defeat';
+        this.particles.burst(boss.x, boss.y, 0.95, 0, defeated ? 5 : 1, blocked ? 0xff89c5 : 0xffb146,
+          blocked ? 10 : defeated ? 78 : 40);
+      }
+      if (event.type === 'boss-defeat') {
+        const orange = this.assets.get('orange')!;
+        this.split(orange.geometry, [this.king.skin, orange.materials[1]],
+          this.king.root.position, this.king.shell.quaternion, event.normal, event.offset,
+          { vx: 0, vy: 4, spin: [1, 1.6, 1], radius: boss.radius, scale: boss.radius / fruitShape.orange.radius });
+      }
+      return;
+    }
     if (event.type !== 'slice' && event.type !== 'thorn') return;
     const fruit = event.fruit;
     if (effects) {
-      this.particles.burst(fruit.x, fruit.y, fruit.z + 0.37, fruit.vx, fruit.vy, fruitShape[fruit.kind].juice, event.type === 'thorn' ? 31 : 35);
+      this.particles.burst(fruit.x, fruit.y, fruit.z + 0.37, fruit.vx, fruit.vy, fruitShape[fruit.kind].juice,
+        event.type === 'thorn' ? 31 : 35);
     }
     if (event.type !== 'slice') return;
     const { geometry, materials } = this.assets.get(fruit.kind)!;
     const object = this.fruit.get(fruit.id);
-    if (!object) return;
-    const normal = new Vector3(event.normal.x, event.normal.y, 0);
-    const local = normal.clone().applyQuaternion(object.quaternion.clone().invert());
-    const halves = sliceHull(geometry, local, event.offset);
+    if (object) {
+      this.split(geometry, materials, object.position, object.quaternion, event.normal, event.offset,
+        { vx: fruit.vx, vy: fruit.vy, spin: fruit.spin, radius: fruitShape[fruit.kind].radius, scale: 1 });
+    }
+  }
+
+  private split(
+    geometry: BufferGeometry, materials: MeshStandardMaterial[], position: Vector3, orientation: Quaternion,
+    gesture: Point, offset: number, motion: CutMotion,
+  ) {
+    const normal = new Vector3(gesture.x, gesture.y, 0);
+    const local = normal.clone().applyQuaternion(orientation.clone().invert());
+    const halves = sliceHull(geometry, local, offset / motion.scale);
     if (!halves) return;
     for (let i = 0; i < halves.length; i++) {
       const direction = i === 0 ? 1 : -1;
       const mesh = new Mesh(halves[i], materials);
-      mesh.position.copy(object.position);
-      mesh.position.addScaledVector(normal, 0.028 * direction);
-      mesh.quaternion.copy(object.quaternion);
+      mesh.position.copy(position).addScaledVector(normal, 0.028 * direction);
+      mesh.quaternion.copy(orientation);
+      mesh.scale.setScalar(motion.scale);
       this.scene.add(mesh);
       this.fragments.push({
-        mesh, vx: fruit.vx + normal.x * direction * 2.5,
-        vy: fruit.vy + normal.y * direction * 2.5, vz: direction * 1.1,
-        spinX: fruit.spin[0] - normal.y * direction * 4.5,
-        spinY: fruit.spin[1] + normal.x * direction * 5.7,
-        spinZ: fruit.spin[2] + direction * 0.75, life: 1.38, radius: fruitShape[fruit.kind].radius,
+        mesh, vx: motion.vx + normal.x * direction * 2.5,
+        vy: motion.vy + normal.y * direction * 2.5, vz: direction * 1.1,
+        spinX: motion.spin[0] - normal.y * direction * 4.5,
+        spinY: motion.spin[1] + normal.x * direction * 5.7,
+        spinZ: motion.spin[2] + direction * 0.75, life: 1.38, radius: motion.radius,
       });
     }
   }
@@ -165,6 +204,9 @@ export class Arena {
   frame(round: Round, dt: number) {
     const shadowEnabled = this.shadows.mesh.visible;
     if (shadowEnabled) this.shadows.begin();
+    const boss = round.boss;
+    this.king.update(boss);
+    if (shadowEnabled && boss) this.shadows.add(boss.x, boss.y, -0.2, boss.radius, 0.78);
     const existing = new Set<number>();
     for (const fruit of round.fruits) {
       existing.add(fruit.id);

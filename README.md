@@ -1,6 +1,6 @@
 # Juice Rush
 
-Juice Rush is an original 3D fruit-slicing arcade game for touchscreens and mouse. Survival gives you three lives, Arcade gives you 60 seconds, and Zen is free play. Each fruit is worth 10 points. Additional fruit cut in the same quick gesture earn progressively larger bonuses. Thorns cost a Survival life or 25 Arcade points.
+Juice Rush is an original 3D fruit-slicing arcade game for touchscreens and mouse. Survival gives you three lives, Arcade gives you 60 seconds, and Zen is free play. Each fruit is worth 10 points. Additional fruit cut in the same quick gesture earn progressively larger bonuses. Thorns cost a Survival life or 25 Arcade points. In Arcade and Survival, the Rind King interrupts the fruit waves and throws thorns. Swipe through its glowing core once per opening. A clear earns a score bonus, and the next encounter has shorter openings.
 
 [Play Juice Rush](https://red-eyed.github.io/juice-rush/)
 
