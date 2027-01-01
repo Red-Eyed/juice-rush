@@ -1,0 +1,398 @@
+import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/barlow-condensed/latin-800-italic.css';
+import '@fontsource/barlow-condensed/latin-900-italic.css';
+import './style.css';
+import type { Arena } from './arena';
+import type { Point } from './collision';
+import { Round } from './game';
+import type { GameEvent } from './game';
+import { icon, paintIcons } from './icons';
+import { Blade } from './input';
+import { loadProfile, saveProfile } from './preferences';
+import type { Settings } from './preferences';
+import { fieldHeight, fixedStep, modes } from './rules';
+import type { Mode } from './rules';
+import { Sound } from './sound';
+
+type InstallEvent = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: string }> };
+type Panel = 'settings' | 'help' | 'install' | 'about' | 'pause' | 'result';
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const home = byId('home'), game = byId('game'), surface = byId('surface');
+const play = byId<HTMLButtonElement>('play');
+const notice = byId('boot-notice');
+const soundButton = byId<HTMLButtonElement>('sound-toggle');
+const gameModes = byId('modes'), score = byId('score'), status = byId('round-status');
+const floatLayer = byId('float-layer'), flash = byId('hit-flash'), hint = byId('swipe-hint');
+const panel = byId<HTMLDialogElement>('panel'), content = byId('panel-content');
+const profile = loadProfile();
+const sound = new Sound();
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const query = new URLSearchParams(location.search);
+const trace = query.has('diagnostics') ? { frames: [] as number[], latencies: [] as number[] } : undefined;
+
+let selected: Mode = 'survival';
+let round: Round | undefined;
+let arena: Arena | undefined;
+let arenaTask: Promise<Arena> | undefined;
+let currentPanel: Panel;
+let frameId = 0, previousFrame = 0, accrued = 0;
+let stageWidth = 1, stageHeight = 1, worldWidth = 1;
+let lastScore = -1, lastStatus = '', startedBest = 0;
+let pendingFeedback: number | undefined;
+let installEvent: InstallEvent | undefined;
+let starting = false;
+
+function selectMode(mode: Mode) {
+  selected = mode;
+  for (const card of gameModes.querySelectorAll<HTMLButtonElement>('button')) {
+    const active = card.dataset.mode === selected;
+    card.setAttribute('aria-pressed', String(active));
+    card.querySelector('.mode-selector')!.innerHTML = icon(active ? 'check' : 'arrow');
+  }
+}
+
+function renderModes() {
+  byId('overall-best').textContent = String(Math.max(...Object.values(profile.best)));
+  gameModes.innerHTML = (Object.keys(modes) as Mode[]).map((mode) => {
+    const item = modes[mode];
+    return `<button type="button" class="mode-card" data-mode="${mode}" style="--mode-color:${item.color}" aria-label="${item.name}" aria-pressed="false">
+      <span class="mode-icon">${icon(item.icon)}</span><span class="mode-name">${item.name}</span>
+      <span class="mode-selector"></span><span class="mode-description">${item.description}</span>
+      <span class="mode-meta"><strong>${item.detail}</strong><span>BEST ${profile.best[mode]}</span></span>
+    </button>`;
+  }).join('');
+  selectMode(selected);
+}
+gameModes.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-mode]');
+  if (button) selectMode(button.dataset.mode as Mode);
+});
+
+function syncSound() {
+  soundButton.innerHTML = icon(profile.settings.sound ? 'sound' : 'mute');
+  soundButton.setAttribute('aria-label', profile.settings.sound ? 'Mute sound' : 'Unmute sound');
+}
+soundButton.addEventListener('click', () => {
+  profile.settings.sound = !profile.settings.sound;
+  if (profile.settings.sound) { sound.unlock(); sound.start(); }
+  saveProfile(profile);
+  syncSound();
+});
+
+function loadArena() {
+  arenaTask ??= import('./arena').then(({ Arena }) => Arena.create(query.get('renderer') === 'webgl'))
+    .then((ready) => {
+      arena = ready;
+      surface.prepend(ready.canvas);
+      return ready;
+    }).catch((error: unknown) => {
+      arenaTask = undefined;
+      throw error;
+    });
+  return arenaTask;
+}
+
+const effects = () => profile.settings.effects && !reducedMotion.matches;
+const blade = new Blade(surface, byId<HTMLCanvasElement>('trail'), {
+  begin() { round?.beginGesture(); },
+  move(a, b, time) {
+    if (!round || round.ended || panel.open) return;
+    const toWorld = (p: Point): Point => ({ x: (p.x / stageWidth - 0.5) * worldWidth, y: (1 - p.y / stageHeight) * fieldHeight });
+    const count = round.events.length;
+    round.swipe(toWorld(a), toWorld(b));
+    if (round.events.length > count && trace) pendingFeedback ??= time;
+    processEvents();
+    updateHud();
+  },
+});
+
+function resize() {
+  if (game.hidden || !arena) return;
+  stageWidth = surface.clientWidth;
+  stageHeight = surface.clientHeight;
+  worldWidth = arena.resize(stageWidth, stageHeight, effects());
+  blade.resize(stageWidth, stageHeight);
+  round?.resize(worldWidth);
+}
+new ResizeObserver(resize).observe(surface);
+reducedMotion.addEventListener('change', resize);
+
+async function startRound() {
+  if (starting) return;
+  starting = true;
+  if (profile.settings.sound) sound.unlock();
+  play.disabled = true;
+  notice.hidden = false;
+  notice.textContent = 'Loading the 3D arena…';
+  try {
+    await loadArena();
+    notice.hidden = true;
+    panel.close();
+    home.hidden = true;
+    game.hidden = false;
+    resize();
+    blade.reset();
+    arena!.clear();
+    floatLayer.replaceChildren();
+    const seed = query.has('diagnostics') && query.has('seed')
+      ? Number(query.get('seed')) : Math.floor(Math.random() * 2 ** 32);
+    round = new Round(selected, seed, worldWidth);
+    startedBest = profile.best[selected];
+    lastStatus = '';
+    lastScore = -1;
+    pendingFeedback = undefined;
+    if (trace) { trace.frames.length = 0; trace.latencies.length = 0; }
+    hint.hidden = false;
+    byId('hud-mode').textContent = modes[selected].name;
+    updateHud();
+    if (profile.settings.sound) sound.start();
+    byId('pause').focus({ preventScroll: true });
+    resumeFrames();
+  } catch (error) {
+    console.error('Unable to start the 3D arena', error);
+    notice.textContent = 'The 3D arena couldn’t start. Try again after enabling graphics acceleration.';
+  } finally {
+    play.disabled = false;
+    starting = false;
+  }
+}
+play.addEventListener('click', () => { void startRound(); });
+
+function resumeFrames() {
+  cancelAnimationFrame(frameId);
+  previousFrame = 0;
+  accrued = 0;
+  frameId = requestAnimationFrame(frame);
+}
+
+function frame(now: number) {
+  frameId = 0;
+  if (!round || !arena || panel.open || game.hidden) return;
+  const delta = previousFrame === 0 ? 0 : Math.max(0, now - previousFrame);
+  previousFrame = now;
+  if (trace && delta > 0 && trace.frames.length < 12_000) trace.frames.push(delta);
+  const dt = Math.min(0.05, delta / 1000);
+  accrued += dt;
+  while (accrued >= fixedStep && !round.ended) {
+    round.step();
+    accrued -= fixedStep;
+  }
+  const endedThisFrame = processEvents();
+  updateHud();
+  arena.frame(round, dt);
+  blade.draw(now);
+  if (trace && pendingFeedback !== undefined) {
+    if (trace.latencies.length < 1024) trace.latencies.push(performance.now() - pendingFeedback);
+    pendingFeedback = undefined;
+  }
+  if (endedThisFrame || round.ended) {
+    showPanel('result');
+    return;
+  }
+  frameId = requestAnimationFrame(frame);
+}
+
+function showPoints(event: Extract<GameEvent, { type: 'slice' | 'thorn' }>) {
+  const message = document.createElement('span');
+  message.className = 'float-score';
+  const penalty = event.type === 'thorn';
+  message.classList.toggle('penalty', penalty);
+  message.classList.toggle('combo', !penalty && event.combo > 1);
+  message.textContent = penalty ? selected === 'arcade' ? '−25' : 'THORN!' :
+    event.combo > 1 ? `${event.combo}× COMBO  +${event.points}` : `+${event.points}`;
+  message.style.left = `${Math.min(87, Math.max(13, (event.fruit.x / worldWidth + 0.5) * 100))}%`;
+  message.style.top = `${Math.min(88, Math.max(15, (1 - event.fruit.y / fieldHeight) * 100))}%`;
+  message.addEventListener('animationend', () => message.remove(), { once: true });
+  floatLayer.append(message);
+}
+
+function processEvents() {
+  if (!round || round.events.length === 0) return false;
+  let ended = false;
+  for (const event of round.events) {
+    arena?.event(event, effects());
+    if (event.type === 'slice') {
+      if (profile.settings.sound) sound.hit(event.combo);
+      if (profile.settings.haptics) navigator.vibrate?.(event.combo >= 2 ? 18 : 9);
+      showPoints(event);
+      hint.hidden = true;
+    }
+    if (event.type === 'miss' || event.type === 'thorn') {
+      if (profile.settings.sound) sound.thorn();
+      if (profile.settings.haptics) navigator.vibrate?.([23, 23, 32]);
+      flash.classList.remove('flash');
+      requestAnimationFrame(() => { if (!game.hidden) flash.classList.add('flash'); });
+      if (event.type === 'thorn') showPoints(event);
+    }
+    if (event.type === 'end') ended = true;
+  }
+  round.events.length = 0;
+  if (round.score > profile.best[round.mode]) {
+    profile.best[round.mode] = round.score;
+    saveProfile(profile);
+  }
+  return ended;
+}
+
+function updateHud() {
+  if (!round) return;
+  if (round.score !== lastScore) {
+    score.textContent = String(round.score);
+    lastScore = round.score;
+    byId('hud-best').textContent = `BEST ${profile.best[round.mode]}`;
+  }
+  const text = round.mode === 'survival' ? String(round.lives) : round.mode === 'arcade' ? String(Math.ceil(round.remaining)) : 'Zen';
+  if (lastStatus !== text) {
+    lastStatus = text;
+    status.innerHTML = round.mode === 'survival' ? Array.from({ length: 3 }, (_, i) =>
+      `<span class="${i >= round!.lives ? 'lost' : ''}">${icon('heart')}</span>`).join('') :
+      round.mode === 'arcade' ? `${icon('clock')}<strong>${text}s</strong>` : `${icon('infinity')} FREE PLAY`;
+    status.setAttribute('aria-label', round.mode === 'survival' ? `${text} lives left` :
+      round.mode === 'arcade' ? `${text} seconds left` : 'Free play');
+  }
+  if (round.elapsed > 7) hint.hidden = true;
+}
+
+function title(text: string) {
+  return `<h2 id="panel-title">${text}</h2>`;
+}
+function actions(primary: string, secondary = '', mainLabel = '') {
+  return `<div class="dialog-actions"><button type="button" class="primary" data-action="${primary}">${mainLabel || 'Done'}</button>${secondary ? '<button type="button" class="secondary" data-action="home">Main menu</button>' : ''}</div>`;
+}
+function setting(name: keyof Settings, label: string, explanation: string) {
+  return `<label class="setting-row"><span><strong>${label}</strong><small>${explanation}</small></span><input type="checkbox" role="switch" data-setting="${name}" ${profile.settings[name] ? 'checked' : ''}></label>`;
+}
+
+function showPanel(kind: Panel) {
+  currentPanel = kind;
+  if (kind === 'pause' || kind === 'result') {
+    blade.reset();
+    cancelAnimationFrame(frameId);
+  }
+  if (kind === 'settings') content.innerHTML = title('Settings') +
+    setting('sound', 'Sound effects', 'Juice splashes and combo sounds') +
+    setting('haptics', 'Haptics', 'Vibration on supported devices') +
+    setting('effects', 'Enhanced effects', 'Juice particles, softer shadows and sharper rendering') + actions('close');
+  if (kind === 'help') content.innerHTML = title('How to play') +
+    `<p class="instruction">${icon('swipe')}<span><strong>Slice fruit.</strong> Drag your finger or mouse across airborne fruit. Each fruit earns 10 points.</span></p>
+    <p class="instruction">${icon('bolt')}<span><strong>Chain combos.</strong> Slice several fruit in one quick swipe to earn bonus points.</span></p>
+    <p class="instruction">${icon('flame')}<span><strong>Watch for thorns.</strong> The spiky purple fruit costs a life in Survival or 25 points in Arcade. Zen has no thorns.</span></p>` + actions('close');
+  if (kind === 'about') {
+    const release = document.querySelector<HTMLMetaElement>('meta[name="juice-release"]')!.content;
+    const updated = document.querySelector<HTMLMetaElement>('meta[name="juice-updated"]')!.content;
+    content.innerHTML = title('About Juice Rush') + '<p>A 3D fruit-slicing arcade game with three modes and offline play.</p>' +
+      `<p>Version <strong id="release-version"></strong><br>Updated <time></time></p>
+      <a class="source-link" href="https://github.com/Red-Eyed/juice-rush" target="_blank" rel="noopener noreferrer">Source repository ↗</a>` + actions('close');
+    byId('release-version').textContent = release;
+    const time = content.querySelector('time')!;
+    time.dateTime = updated;
+    time.textContent = updated ? new Date(updated).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : 'Local development';
+  }
+  if (kind === 'install') content.innerHTML = title('Install Juice Rush') +
+    '<p>Open this page in your browser. On iPhone or iPad, choose <strong>Share → Add to Home Screen</strong>. On Android or desktop, look for <strong>Install app</strong> or <strong>Add to Home screen</strong> in your browser menu.</p>' + actions('close');
+  if (kind === 'pause') content.innerHTML = title('Paused') +
+    '<p>Take a breather. Your round is right where you left it.</p>' + actions('resume', 'home', 'Resume');
+  if (kind === 'result' && round) {
+    const message = round.mode === 'arcade' ? 'Time’s up!' : 'Round over';
+    content.innerHTML = title(message) + `<div class="result-score">${round.score}</div>
+      ${round.score > startedBest ? '<p class="record">New personal best</p>' : ''}
+      <div class="result-grid"><div>SLICED<strong>${round.sliced}</strong></div><div>BEST COMBO<strong>${round.bestCombo}×</strong></div>
+      <div>PERSONAL BEST<strong>${profile.best[round.mode]}</strong></div></div>` + actions('restart', 'home', 'Play again');
+  }
+  if (!panel.open) panel.showModal();
+  content.querySelector<HTMLButtonElement>('.primary')?.focus();
+}
+
+function goHome() {
+  panel.close();
+  cancelAnimationFrame(frameId);
+  arena?.clear();
+  blade.reset();
+  round = undefined;
+  game.hidden = true;
+  home.hidden = false;
+  renderModes();
+  play.focus({ preventScroll: true });
+}
+
+function closePanel() {
+  if (currentPanel === 'result') { goHome(); return; }
+  panel.close();
+  if (currentPanel === 'pause' && round) {
+    byId('pause').focus({ preventScroll: true });
+    resumeFrames();
+  }
+}
+byId('about-open').addEventListener('click', () => showPanel('about'));
+byId('settings-open').addEventListener('click', () => showPanel('settings'));
+byId('help-open').addEventListener('click', () => showPanel('help'));
+byId('pause').addEventListener('click', () => { if (round && !round.ended) showPanel('pause'); });
+byId('panel-close').addEventListener('click', closePanel);
+panel.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closePanel();
+});
+content.addEventListener('change', (event) => {
+  const input = event.target as HTMLInputElement;
+  const setting = input.dataset.setting as keyof Settings | undefined;
+  if (!setting) return;
+  profile.settings[setting] = input.checked;
+  if (setting === 'sound' && input.checked) { sound.unlock(); sound.start(); }
+  saveProfile(profile);
+  syncSound();
+  resize();
+});
+content.addEventListener('click', (event) => {
+  const action = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
+  if (action === 'home') goHome();
+  if (action === 'restart') void startRound();
+  if (action === 'resume' || action === 'close') closePanel();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !panel.open && round && !round.ended) {
+    event.preventDefault();
+    showPanel('pause');
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && round && !round.ended && !panel.open) showPanel('pause');
+});
+
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  installEvent = event as InstallEvent;
+});
+byId('install-open').addEventListener('click', async () => {
+  if (!installEvent) { showPanel('install'); return; }
+  const prompt = installEvent;
+  installEvent = undefined;
+  try { await prompt.prompt(); await prompt.userChoice; }
+  catch { showPanel('install'); }
+});
+const hideInstall = () => { byId('install-open').hidden = true; };
+window.addEventListener('appinstalled', hideInstall);
+if (matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone) hideInstall();
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(new URL('./sw.js', document.baseURI)).then(() => navigator.serviceWorker.ready).then(() => {
+    byId('offline-status').textContent = 'Ready to play offline';
+    byId('offline-light').classList.add('ready');
+  }).catch(() => { byId('offline-status').textContent = 'Offline setup unavailable'; });
+} else {
+  byId('offline-status').textContent = 'Play locally';
+}
+
+if (trace) Object.assign(window, {
+  juiceRushDiagnostics: () => ({
+    backend: arena?.backend, score: round?.score, elapsed: round?.elapsed, fragments: arena?.fragmentCount,
+    frames: [...trace.frames], latencies: [...trace.latencies],
+    fruits: round?.fruits.map((fruit) => ({
+      id: fruit.id, kind: fruit.kind, x: (fruit.x / worldWidth + 0.5) * stageWidth,
+      y: (1 - fruit.y / fieldHeight) * stageHeight,
+    })) ?? [],
+  }),
+});
+
+paintIcons();
+renderModes();
+syncSound();
