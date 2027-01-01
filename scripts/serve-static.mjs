@@ -7,7 +7,7 @@ const prefix = '/juice-rush/';
 const mime = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.webmanifest': 'application/manifest+json', '.webp': 'image/webp',
-  '.woff2': 'font/woff2', '.png': 'image/png',
+  '.woff2': 'font/woff2', '.png': 'image/png', '.mp3': 'audio/mpeg',
 };
 
 createServer(async (req, res) => {

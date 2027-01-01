@@ -24,7 +24,6 @@ for (const fallback of [false, true]) {
     );
     const cut = new Set<number>();
     const deadline = Date.now() + 8500;
-    let photographed = false;
     while (Date.now() < deadline) {
       const { fruits } = await trace();
       const fruit = fruits.find(({ id, kind, y }) => !cut.has(id) && kind !== 'thorn' && y > 220 && y < 600);
@@ -34,11 +33,6 @@ for (const fallback of [false, true]) {
         await page.mouse.move(Math.min(386, fruit.x + 128), fruit.y);
         await page.mouse.up();
         cut.add(fruit.id);
-        if (!photographed) {
-          await page.waitForTimeout(62);
-          await page.screenshot({ path: info.outputPath('arena-sliced.png') });
-          photographed = true;
-        }
       }
       await page.waitForTimeout(24);
     }
@@ -49,6 +43,10 @@ for (const fallback of [false, true]) {
       frameSamples: warmFrames.length,
       frameMedianMs: percentile(warmFrames, 0.5),
       frameP95Ms: percentile(warmFrames, 0.95),
+      frameP99Ms: percentile(warmFrames, 0.99),
+      frameWorstMs: Math.max(...warmFrames),
+      framesOver25Ms: warmFrames.filter((value) => value > 25).length,
+      wholeRunFramesOver25Ms: frames.filter((value) => value > 25).length,
       swipeSamples: latencies.length,
       swipeToRenderSubmissionMedianMs: percentile(latencies, 0.5),
       swipeToRenderSubmissionP95Ms: percentile(latencies, 0.95),
@@ -57,5 +55,6 @@ for (const fallback of [false, true]) {
     console.log(JSON.stringify(table));
     expect(warmFrames.length).toBeGreaterThan(50);
     expect(latencies.length).toBeGreaterThan(3);
+    await page.screenshot({ path: info.outputPath('arena.png') });
   });
 }

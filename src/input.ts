@@ -1,7 +1,7 @@
 import type { Point } from './collision';
 
 type TrailPoint = Point & { time: number };
-type Gesture = { begin: () => void; move: (start: Point, end: Point, time: number) => void };
+type Gesture = { begin: () => void; move: (start: Point, end: Point, time: number, speed: number) => void };
 
 export class Blade {
   private readonly context: CanvasRenderingContext2D;
@@ -10,6 +10,7 @@ export class Blade {
   private last?: TrailPoint;
   private width = 1;
   private height = 1;
+  private inkVisible = false;
 
   constructor(private readonly surface: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly gesture: Gesture) {
     this.context = canvas.getContext('2d')!;
@@ -40,16 +41,19 @@ export class Blade {
     this.last = undefined;
     this.points.length = 0;
     this.context.clearRect(0, 0, this.width, this.height);
+    this.inkVisible = false;
   }
 
   draw(now: number) {
     const context = this.context;
-    context.clearRect(0, 0, this.width, this.height);
+    if (this.inkVisible) context.clearRect(0, 0, this.width, this.height);
+    this.inkVisible = false;
     while (this.points.length > 0 && this.points[0].time < now - 135) this.points.shift();
     context.lineCap = 'round';
     for (let i = 1; i < this.points.length; i++) {
       const a = this.points[i - 1], b = this.points[i];
       if (b.time - a.time > 120) continue;
+      this.inkVisible = true;
       const alpha = Math.max(0, 1 - (now - b.time) / 135);
       context.beginPath();
       context.moveTo(a.x, a.y);
@@ -98,7 +102,9 @@ export class Blade {
     const point = { x: event.clientX - rect.left, y: event.clientY - rect.top, time: now };
     if (this.last) {
       if (point.x === this.last.x && point.y === this.last.y) return;
-      this.gesture.move(this.last, point, event.timeStamp);
+      const distance = Math.hypot(point.x - this.last.x, point.y - this.last.y);
+      const speed = distance / Math.max(8, now - this.last.time);
+      this.gesture.move(this.last, point, event.timeStamp, speed);
       if (now - this.last.time > 120) {
         this.points.length = 0;
         this.points.push({ ...this.last, time: now });

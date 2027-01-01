@@ -8,7 +8,7 @@ export type Fruit = {
   vx: number; vy: number; rotation: [number, number, number]; spin: [number, number, number];
 };
 export type GameEvent =
-  | { type: 'slice'; fruit: Fruit; normal: Point; offset: number; combo: number; points: number }
+  | { type: 'slice'; fruit: Fruit; normal: Point; offset: number; combo: number; points: number; comboTotal: number }
   | { type: 'thorn'; fruit: Fruit }
   | { type: 'miss'; fruit: Fruit }
   | { type: 'end' };
@@ -37,6 +37,7 @@ export class Round {
   private wave = 0;
   private nextId = 0;
   private combo = 0;
+  private comboTotal = 0;
   private lastHit = -Infinity;
 
   constructor(mode: Mode, seed: number, width: number) {
@@ -117,10 +118,11 @@ export class Round {
       this.lastHit = this.elapsed;
       this.bestCombo = Math.max(this.bestCombo, this.combo);
       const points = 10 + 5 * (this.combo - 1);
+      this.comboTotal = this.combo === 1 ? points : this.comboTotal + points;
       this.score += points;
       this.sliced++;
       const plane = cutLine(start, end, fruit, fruitShape[fruit.kind].radius);
-      this.events.push({ type: 'slice', fruit, ...plane, combo: this.combo, points });
+      this.events.push({ type: 'slice', fruit, ...plane, combo: this.combo, points, comboTotal: this.comboTotal });
     }
   }
 

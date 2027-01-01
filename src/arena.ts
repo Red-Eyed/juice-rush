@@ -1,6 +1,6 @@
 import {
   AmbientLight, BoxGeometry, DirectionalLight, Group, HemisphereLight, Mesh,
-  MeshStandardMaterial, OrthographicCamera, PlaneGeometry, Scene, ShadowMaterial,
+  MeshStandardMaterial, OrthographicCamera, Scene,
   Vector3, WebGPUCoordinateSystem, WebGPURenderer,
 } from 'three/webgpu';
 import type { BufferGeometry, Material } from 'three';
@@ -9,12 +9,14 @@ import { fruitAssets } from './fruit-art';
 import { ArenaMotes, JuiceParticles } from './particles';
 import { fieldHeight, fruitKinds, fruitShape, gravity } from './rules';
 import type { Kind } from './rules';
+import { FruitShadows } from './shadows';
 import { sliceHull } from './slice';
 
 type Fragment = {
   mesh: Mesh<BufferGeometry, MeshStandardMaterial[]>;
   vx: number; vy: number; vz: number; spinX: number; spinY: number; spinZ: number;
   life: number;
+  radius: number;
 };
 
 export class Arena {
@@ -29,8 +31,7 @@ export class Arena {
   private readonly motes = new ArenaMotes();
   private readonly hazardMark = new BoxGeometry(0.48, 0.07, 0.05);
   private readonly hazardInk = new MeshStandardMaterial({ color: 0xff92eb, emissive: 0xff42cc, emissiveIntensity: 0.64 });
-  private readonly shadow: Mesh<PlaneGeometry, ShadowMaterial>;
-  private readonly key: DirectionalLight;
+  private readonly shadows = new FruitShadows();
   private pixelRatio = 1;
   private width = 12;
   private lastWidth = 0;
@@ -40,12 +41,14 @@ export class Arena {
     const renderer = new WebGPURenderer({ antialias: true, alpha: true, forceWebGL });
     try {
       await renderer.init();
+      const arena = new Arena(renderer);
+      await arena.warmUp();
+      return arena;
     } catch (error) {
       renderer.dispose();
       if (forceWebGL) throw error;
       return Arena.create(true);
     }
-    return new Arena(renderer);
   }
 
   private constructor(private readonly renderer: WebGPURenderer) {
@@ -56,33 +59,54 @@ export class Arena {
     renderer.setClearColor(0x000000, 0);
     this.camera.position.set(0, 0, 17);
     this.scene.add(new AmbientLight(0xffe8f3, 0.49), new HemisphereLight(0xfff0e2, 0x4b2149, 1.75));
-    this.key = new DirectionalLight(0xffe0bd, 2.4);
-    this.key.position.set(-5, 13, 9);
-    this.key.target.position.set(0, 5.5, -2);
-    this.key.castShadow = true;
-    this.key.shadow.mapSize.set(512, 512);
-    this.key.shadow.camera.left = this.key.shadow.camera.bottom = -12;
-    this.key.shadow.camera.right = this.key.shadow.camera.top = 12;
-    this.key.shadow.camera.far = 32;
-    this.key.shadow.normalBias = 0.035;
-    const rim = new DirectionalLight(0xff6db7, 2.12);
+    const key = new DirectionalLight(0xffe7c8, 2.12);
+    key.position.set(-5, 13, 9);
+    key.target.position.set(0, 5.5, 0);
+    const rim = new DirectionalLight(0xff63bb, 2.4);
     rim.position.set(5, 6, -6);
     rim.target.position.set(0, 5.5, 0);
-    this.shadow = new Mesh(new PlaneGeometry(34, 16), new ShadowMaterial({ opacity: 0.22 }));
-    this.shadow.position.set(0, fieldHeight / 2, -4);
-    this.shadow.receiveShadow = true;
-    this.scene.add(this.key, this.key.target, rim, rim.target, this.shadow, this.particles.mesh, this.motes.mesh);
+    const fill = new DirectionalLight(0xa5baff, 0.52);
+    fill.position.set(4, 1, 6);
+    this.scene.add(key, key.target, rim, rim.target, fill, this.shadows.mesh, this.particles.mesh, this.motes.mesh);
     for (const kind of [...fruitKinds, 'thorn'] as const) this.assets.set(kind, fruitAssets(kind));
   }
 
-  resize(width: number, height: number, effects: boolean) {
+  private async warmUp() {
+    const proxies = new Group();
+    const caps: BufferGeometry[] = [];
+    this.scene.add(proxies);
+    for (const [kind, { geometry, materials }] of this.assets) {
+      const whole = new Mesh(geometry, materials[0]);
+      whole.position.set(-1, 5, 0);
+      proxies.add(whole);
+      if (kind === 'thorn') continue;
+      const halves = sliceHull(geometry, new Vector3(0, 1, 0), 0);
+      if (!halves) continue;
+      caps.push(...halves);
+      const half = new Mesh(halves[0], materials);
+      half.position.set(1, 5, 0);
+      proxies.add(half);
+    }
+    this.shadows.add(0, 4, 0, 0.6, 0.48);
+    this.shadows.finish();
+    this.particles.burst(0, 4, 0, 0, 0, 0xff8b35, 1);
+    try {
+      await this.renderer.compileAsync(this.scene, this.camera);
+    } finally {
+      proxies.removeFromParent();
+      for (const cap of caps) cap.dispose();
+      this.shadows.begin();
+      this.shadows.finish();
+      this.particles.reset();
+    }
+  }
+
+  resize(width: number, height: number, effects: boolean, scale: number) {
     if (!width || !height) return this.width;
-    const ratio = Math.min(devicePixelRatio || 1, effects ? 1.55 : 1.05, 1680 / Math.max(width, height));
+    const ratio = Math.min(devicePixelRatio || 1, effects ? 1.55 : 1.05, 1680 / Math.max(width, height)) * scale;
     const changed = this.pixelRatio !== ratio || this.lastWidth !== width || this.lastHeight !== height;
-    this.renderer.shadowMap.enabled = effects;
-    this.shadow.visible = effects;
+    this.shadows.mesh.visible = effects;
     this.motes.mesh.visible = effects;
-    this.key.castShadow = effects;
     if (!changed) return this.width;
     this.pixelRatio = ratio;
     this.lastWidth = width;
@@ -127,19 +151,20 @@ export class Arena {
       mesh.position.copy(object.position);
       mesh.position.addScaledVector(normal, 0.028 * direction);
       mesh.quaternion.copy(object.quaternion);
-      mesh.castShadow = true;
       this.scene.add(mesh);
       this.fragments.push({
         mesh, vx: fruit.vx + normal.x * direction * 2.5,
         vy: fruit.vy + normal.y * direction * 2.5, vz: direction * 1.1,
         spinX: fruit.spin[0] - normal.y * direction * 4.5,
         spinY: fruit.spin[1] + normal.x * direction * 5.7,
-        spinZ: fruit.spin[2] + direction * 0.75, life: 1.38,
+        spinZ: fruit.spin[2] + direction * 0.75, life: 1.38, radius: fruitShape[fruit.kind].radius,
       });
     }
   }
 
   frame(round: Round, dt: number) {
+    const shadowEnabled = this.shadows.mesh.visible;
+    if (shadowEnabled) this.shadows.begin();
     const existing = new Set<number>();
     for (const fruit of round.fruits) {
       existing.add(fruit.id);
@@ -147,7 +172,6 @@ export class Arena {
       if (!group) {
         const { geometry, materials } = this.assets.get(fruit.kind)!;
         const mesh = new Mesh<BufferGeometry, Material>(geometry, materials[0]);
-        mesh.castShadow = true;
         group = new Group();
         group.add(mesh);
         if (fruit.kind === 'thorn') {
@@ -163,6 +187,7 @@ export class Arena {
       }
       group.position.set(fruit.x, fruit.y, fruit.z);
       group.rotation.set(...fruit.rotation);
+      if (shadowEnabled) this.shadows.add(fruit.x, fruit.y, fruit.z, fruitShape[fruit.kind].radius, 0.64);
     }
     for (const [id, mesh] of this.fruit) {
       if (existing.has(id)) continue;
@@ -179,12 +204,14 @@ export class Arena {
       mesh.rotateX(fragment.spinX * dt);
       mesh.rotateY(fragment.spinY * dt);
       mesh.rotateZ(fragment.spinZ * dt);
+      if (shadowEnabled) this.shadows.add(mesh.position.x, mesh.position.y, mesh.position.z, fragment.radius * 0.66, 0.46);
       fragment.life -= dt;
       if (mesh.position.y >= -2 && fragment.life > 0) continue;
       mesh.removeFromParent();
       mesh.geometry.dispose();
       this.fragments.splice(i, 1);
     }
+    if (shadowEnabled) this.shadows.finish();
     this.particles.setTime(round.elapsed);
     this.motes.update(round.elapsed, this.width);
     this.renderer.render(this.scene, this.camera);

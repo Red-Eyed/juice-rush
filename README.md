@@ -25,8 +25,8 @@ The Playwright configuration uses installed Google Chrome and Playwright WebKit.
 - `game.ts` owns seeded fruit spawning, 120 Hz fixed-step trajectory updates, gameplay rules, and domain events. `rules.ts` centralizes tunable constants. A new mode can reuse the same input and renderer.
 - `collision.ts` tests completed pointer segments against the fruit positions in the displayed frame. Segment entry times give fast swipes a stable hit order, including when several fruit overlap. A circular hit area keeps the check cheap and tolerant of rapid rotation. The visible swipe supplies the section plane, with near-edge contact limited to prevent paper-thin fragments.
 - `slice.ts` clips both sides of each intersecting triangle and interpolates position, normal, and skin UVs. It orders the convex intersection ring to triangulate two oppositely wound caps. Each cap has its own flesh texture. The method assumes a closed, convex fruit hull. Concave fruit would require tracing separate intersection loops and triangulating them before adding that asset.
-- `arena.ts` uses Three.js WebGPURenderer with its WebGL 2 fallback. Runtime fragments inherit linear velocity and angular rotation, separate along the cut normal, then fall and tumble. Fruit share geometry and material resources until a cut. Generated fragments are disposed once they leave the arena. A fixed-size instanced particle buffer keeps juice allocation bounded and evaluates motion in the vertex shader on both backends.
-- `input.ts` uses pointer capture, browser-provided coalesced samples where available, and a Canvas 2D trail. `sound.ts` synthesizes one-shot splash and combo effects through Web Audio after a user gesture. Haptics use the Vibration API where supported.
+- `arena.ts` uses Three.js WebGPURenderer with its WebGL 2 fallback. Runtime fragments inherit linear velocity and angular rotation, separate along the cut normal, then fall and tumble. Fruit share geometry and material resources until a cut. Generated fragments are disposed once they leave the arena. Fixed-size instanced buffers handle juice and soft fruit shadows in shaders on both backends. Common materials are compiled before the first launch. The render resolution scales down after repeated slow frames and recovers gradually.
+- `input.ts` uses pointer capture, browser-provided coalesced samples where available, and a Canvas 2D trail. `sound.ts` layers synthesized swishes, wet cuts and combo tones through Web Audio, with an independent music setting. The bundled soundtrack begins on Play and retains its position when paused. Haptics use the Vibration API where supported.
 - `scripts/precache.mjs` writes the production service worker and build metadata. The worker caches the complete release, including the lazy renderer, fonts, icons and artwork. Updates wait until existing tabs close before advancing the cache version. Scores and settings are local to each browser profile.
 
 ## Experiments and acceptance targets
@@ -40,15 +40,19 @@ The targets are 60 FPS on a representative mid-range phone and under 50 ms from 
 
 The CPU microbenchmark compares building and placing both runtime fragments with instantiating a prebuilt pair. It excludes GPU upload. Cached geometry has a lower CPU cost, while a rotated center cut changes the silhouette of a non-spherical fruit and cannot honor an off-center swipe. Runtime clipping preserves those cues with a sub-millisecond p99 in the local benchmark.
 
-On the Apple M5 Mac, headless Chrome produced these results during an 8.5-second Arcade sample at 390 × 844. Each backend recorded six scoring swipes.
+On the Apple M5 Mac, headless Chrome ran an 8.5-second Arcade sample at 390 × 844 for each backend before and after the 1.1 rendering changes. Each run recorded six scoring swipes.
 
-| Renderer | Frame interval p95 | Scoring swipe to render submission, p95 |
-| --- | ---: | ---: |
-| WebGPU | 16.7 ms | 32.7 ms |
-| WebGL 2 fallback | 16.7 ms | 40.5 ms |
+| Renderer | v1.1 frame interval p99 | Frames over 25 ms, before → after | Swipe to render submission p95, before → after |
+| --- | ---: | ---: | ---: |
+| WebGPU | 16.8 ms | 1 → 0 | 29.5 → 17.4 ms |
+| WebGL 2 fallback | 16.8 ms | 1 → 0 | 43.0 → 17.9 ms |
 
 ## Deployment and assets
 
 GitHub Actions builds and publishes `dist/` to GitHub Pages. The same output is suitable for any HTTPS static host and uses relative paths for subdirectory deployment. The About dialog shows the package version, deployed revision, build time, and source link.
 
-The menu key art was created for Juice Rush with OpenAI ImageGen, using a prompt for airborne blood orange, watermelon, lime and juice against a dark plum background with pink rim light. The optimized source artwork lives at `src/hero.webp`. In-game mesh geometry, textures, sound effects and app icons are original procedural assets. DM Sans and Barlow Condensed are bundled locally under the SIL Open Font License. There are no account, ad or analytics services.
+OpenAI ImageGen generated the menu key art and arena backdrop. The menu brief featured airborne blood orange, watermelon, lime and juice against a dark plum background with pink rim lighting. The arena brief called for a dark, textured arcade cabinet playfield with hot-pink and amber rails and an open center. The artwork lives at `src/hero.webp` and `src/arena.webp`.
+
+OpenAI Sound generated the original instrumental loop, prompted for an eight-bar 120 BPM electro-funk arrangement with bass, drum machine, muted guitar, electric piano and hand percussion. The encoded track lives at `src/music.mp3`.
+
+In-game mesh geometry, textures, sound effects and app icons are original procedural assets. DM Sans and Barlow Condensed are bundled locally under the SIL Open Font License. There are no account, ad or analytics services.

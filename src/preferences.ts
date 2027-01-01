@@ -1,11 +1,11 @@
 import type { Mode } from './rules';
 
-export type Settings = { sound: boolean; haptics: boolean; effects: boolean };
+export type Settings = { sound: boolean; music: boolean; haptics: boolean; effects: boolean };
 export type Profile = { settings: Settings; best: Record<Mode, number> };
 const key = 'juice-rush/profile-v1';
 
 export function loadProfile(): Profile {
-  const defaults: Profile = { settings: { sound: true, haptics: true, effects: true }, best: { survival: 0, arcade: 0, zen: 0 } };
+  const defaults: Profile = { settings: { sound: true, music: true, haptics: true, effects: true }, best: { survival: 0, arcade: 0, zen: 0 } };
   try {
     const raw = JSON.parse(localStorage.getItem(key) ?? 'null');
     for (const name of Object.keys(defaults.settings) as (keyof Settings)[]) {

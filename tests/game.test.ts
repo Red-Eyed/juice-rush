@@ -38,6 +38,7 @@ describe('round', () => {
     round.fruits.push(target(0, 1.25), target(1, -1.5));
     round.swipe({ x: -6, y: 4 }, { x: 6, y: 4 });
     expect(round.events.map((event) => event.type === 'slice' && event.fruit.id)).toEqual([1, 0]);
+    expect(round.events.at(-1)).toMatchObject({ type: 'slice', combo: 2, points: 15, comboTotal: 25 });
     expect(round.score).toBe(25);
     expect(round.bestCombo).toBe(2);
     round.beginGesture();

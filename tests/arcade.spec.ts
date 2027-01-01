@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 type Diagnostics = {
-  backend?: string; score?: number; elapsed?: number; fragments?: number;
+  backend?: string; musicPlaying?: boolean; score?: number; elapsed?: number; fragments?: number;
   frames: number[]; latencies: number[]; fruits: { id: number; kind: string; x: number; y: number }[];
 };
 
@@ -29,7 +29,7 @@ test('menu, mode picker, About, settings, and portrait-to-landscape layout', asy
   await expect(page.locator('time')).toHaveAttribute('datetime', /T.*Z/);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Settings' }).click();
-  const sound = page.getByRole('switch', { name: /Sound effects/ });
+  const sound = page.getByRole('switch', { name: /Game audio/ });
   await sound.uncheck();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Unmute sound' })).toBeVisible();
@@ -40,7 +40,7 @@ test('menu, mode picker, About, settings, and portrait-to-landscape layout', asy
   }
 });
 
-test('a fast mouse swipe slices real fruit on the preferred backend', async ({ page }) => {
+test('a fast mouse swipe slices real fruit on the preferred backend', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('./?diagnostics&seed=71');
@@ -53,6 +53,7 @@ test('a fast mouse swipe slices real fruit on the preferred backend', async ({ p
   });
   const { backend } = await snapshot(page);
   expect(backend).toBe(supported ? 'WebGPU' : 'WebGL 2');
+  await expect.poll(async () => (await snapshot(page)).musicPlaying).toBe(true);
   const target = await firstTarget(page);
   const width = await page.locator('#surface').evaluate((node) => node.clientWidth);
   await page.mouse.move(Math.max(3, target.x - 150), target.y);
@@ -62,12 +63,15 @@ test('a fast mouse swipe slices real fruit on the preferred backend', async ({ p
   await expect(page.locator('#score')).toHaveText('10');
   await expect.poll(async () => (await snapshot(page)).fragments).toBe(2);
   await expect.poll(async () => (await snapshot(page)).latencies.length).toBe(1);
+  await page.screenshot({ path: info.outputPath('sliced-fruit.png') });
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const pausedTime = (await snapshot(page)).elapsed!;
   await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible();
+  expect((await snapshot(page)).musicPlaying).toBe(false);
   await expect.poll(async () => (await snapshot(page)).elapsed).toBe(pausedTime);
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).elapsed!).toBeGreaterThan(pausedTime + 0.05);
+  await expect.poll(async () => (await snapshot(page)).musicPlaying).toBe(true);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.getByRole('button', { name: 'Main menu' }).click();
   await page.reload();
@@ -93,6 +97,7 @@ test('touch swipes work with forced WebGL and a cold offline restart', async ({ 
   await page.getByRole('button', { name: 'Play now' }).click();
   await expect(page.locator('.fruit-canvas')).toBeVisible({ timeout: 12000 });
   expect((await snapshot(page)).backend).toBe('WebGL 2');
+  await expect.poll(async () => (await snapshot(page)).musicPlaying).toBe(true);
   const target = await firstTarget(page);
   const pointerLog: unknown[] = [];
   await page.exposeFunction('recordTestPointer', (entry: unknown) => { pointerLog.push(entry); });
