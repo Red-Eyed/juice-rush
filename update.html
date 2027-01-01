@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#100d15" />
+    <meta name="juice-release" content="development" />
+    <meta name="juice-updated" content="" />
+    <title>Update Juice Rush</title>
+    <style>
+      :root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #fbf3fc; background: #100d15; }
+      body { display: grid; min-height: 100dvh; place-items: center; margin: 0; }
+      main { box-sizing: border-box; width: min(30rem, calc(100% - 2rem)); padding: 1.75rem; border: 1px solid #493651; border-radius: 1rem; background: #211729; }
+      h1 { margin: 0; font-size: 1.75rem; }
+      p { line-height: 1.5; }
+      a, button { color: #d6fd59; background: none; border: 0; font: inherit; cursor: pointer; padding: 0; }
+      button { margin-right: 1rem; text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Update Juice Rush</h1>
+      <p id="update-status" role="status">Downloading the latest version. Your scores and settings stay on this device.</p>
+      <button id="retry-update" hidden type="button">Try again</button>
+      <a href="./">Open game</a>
+    </main>
+    <script type="module" src="/src/recovery.ts"></script>
+  </body>
+</html>

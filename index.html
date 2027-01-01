@@ -15,12 +15,17 @@
   <body>
     <main id="home" class="shell">
       <header class="topbar">
-        <a href="./" class="brand" aria-label="Juice Rush home"><span data-icon="brand" class="brand-mark"></span><b>JUICE<span>RUSH</span></b></a>
+        <div class="brand-group"><a href="./" class="brand" aria-label="Juice Rush home"><span data-icon="brand" class="brand-mark"></span><b>JUICE<span>RUSH</span></b></a>
+          <span class="version-badge" id="version-badge"></span></div>
         <div class="header-actions">
           <button type="button" class="icon-button" id="sound-toggle" aria-label="Mute sound"></button>
           <button type="button" class="icon-button" id="settings-open" aria-label="Settings"><span data-icon="settings"></span></button>
         </div>
       </header>
+      <div id="update-notice" class="update-notice" hidden>
+        <span role="status">New version ready</span>
+        <button id="reload-update" type="button" class="secondary">Reload game</button>
+      </div>
       <section class="hero" aria-labelledby="title">
         <div class="hero-art" aria-hidden="true"></div>
         <div class="hero-copy">

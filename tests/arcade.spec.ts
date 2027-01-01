@@ -33,7 +33,7 @@ test('menu, mode picker, About, settings, and portrait-to-landscape layout', asy
   await sound.uncheck();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Unmute sound' })).toBeVisible();
-  for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  for (const viewport of [{ width: 280, height: 650 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
     await expect(page.getByRole('button', { name: 'Play now' })).toBeVisible();

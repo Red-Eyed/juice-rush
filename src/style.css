@@ -28,11 +28,15 @@ svg { display: block; flex: none; }
 [data-icon] { display: inline-grid; place-items: center; }
 .shell { width: min(1168px, calc(100% - 74px)); margin-inline: auto; }
 .topbar { display: flex; justify-content: space-between; align-items: center; min-height: 86px; gap: 12px; }
+.brand-group { display: flex; align-items: center; gap: 9px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; font: italic 800 30px/1 var(--display); letter-spacing: -0.01em; }
 .brand b { font-weight: 800; }
 .brand b span { color: var(--lime); margin-left: 2px; }
 .brand-mark { width: 40px; height: 40px; border-radius: 12px; color: var(--lime); background: #263119; border: 1px solid #46542b; transform: rotate(-7deg); }
 .brand-mark svg { width: 27px; height: 27px; }
+.version-badge { white-space: nowrap; color: #bdacc7; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font-size: 10px; font-weight: 760; }
+.update-notice { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 5px 7px 5px 13px; border: 1px solid #5b6936; border-radius: 12px; background: #242b19; color: var(--lime); font-size: 13px; font-weight: 700; }
+.update-notice .secondary { min-height: 44px; background: #303b1d; border-color: #566433; color: var(--lime); }
 .header-actions { display: flex; gap: 9px; }
 .icon-button {
   flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
@@ -240,6 +244,11 @@ h1 em { display: block; margin-top: .065em; color: var(--lime); text-shadow: 0 5
   .footer { padding-bottom: env(safe-area-inset-bottom); }
 }
 @media (max-width: 350px) {
+  .topbar { gap: 7px; }
+  .brand-group { gap: 6px; }
+  .brand { font-size: 22px; gap: 6px; }
+  .brand-mark { width: 29px; height: 29px; }
+  .version-badge { font-size: 9px; padding-inline: 4px; }
   .hero { min-height: 447px; }
   .hero-copy { padding-inline: 14px; }
   .hero-actions { gap: 10px; }

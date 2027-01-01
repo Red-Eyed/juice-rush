@@ -26,6 +26,8 @@ const gameModes = byId('modes'), score = byId('score'), status = byId('round-sta
 const floatLayer = byId('float-layer'), flash = byId('hit-flash'), hint = byId('swipe-hint');
 const panel = byId<HTMLDialogElement>('panel'), content = byId('panel-content');
 const profile = loadProfile();
+const release = document.querySelector<HTMLMetaElement>('meta[name="juice-release"]')!.content;
+byId('version-badge').textContent = release === 'development' ? 'Dev' : `v${release.split('+')[0]}`;
 const sound = new Sound();
 const budget = new FrameBudget();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -301,7 +303,6 @@ function showPanel(kind: Panel) {
     <p class="instruction">${icon('bolt')}<span><strong>Chain combos.</strong> Slice several fruit in one quick swipe to earn bonus points.</span></p>
     <p class="instruction">${icon('flame')}<span><strong>Watch for thorns.</strong> The spiky purple fruit costs a life in Survival or 25 points in Arcade. Zen has no thorns.</span></p>` + actions('close');
   if (kind === 'about') {
-    const release = document.querySelector<HTMLMetaElement>('meta[name="juice-release"]')!.content;
     const updated = document.querySelector<HTMLMetaElement>('meta[name="juice-updated"]')!.content;
     content.innerHTML = title('About Juice Rush') + '<p>A 3D fruit-slicing arcade game with three modes and offline play.</p>' +
       `<p>Version <strong id="release-version"></strong><br>Updated <time></time></p>
@@ -402,9 +403,23 @@ window.addEventListener('appinstalled', hideInstall);
 if (matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone) hideInstall();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register(new URL('./sw.js', document.baseURI)).then(() => navigator.serviceWorker.ready).then(() => {
+  const workers = navigator.serviceWorker;
+  let controlled = Boolean(workers.controller);
+  workers.addEventListener('controllerchange', () => {
+    if (controlled) byId('update-notice').hidden = false;
+    controlled = Boolean(workers.controller);
+  });
+  byId('reload-update').addEventListener('click', () => location.reload());
+  workers.register(new URL('./sw.js', document.baseURI), { updateViaCache: 'none' }).then(async (registration) => {
+    await workers.ready;
     byId('offline-status').textContent = 'Ready to play offline';
     byId('offline-light').classList.add('ready');
+    let lastCheck = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastCheck < 5 * 60_000) return;
+      lastCheck = Date.now();
+      void registration.update().catch(() => {});
+    });
   }).catch(() => { byId('offline-status').textContent = 'Offline setup unavailable'; });
 } else {
   byId('offline-status').textContent = 'Play locally';
